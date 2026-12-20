@@ -27,6 +27,12 @@ aws s3 cp "s3://${SRC_BUCKET}/source.zip" "$TMP_DIR/source.zip"
 sudo dnf install -y docker unzip >/dev/null
 sudo systemctl enable --now docker
 unzip -oq "$TMP_DIR/source.zip" -d "$TMP_DIR/src"
+INIT_DETECT=$(find "$TMP_DIR/src" -maxdepth 3 -name '*.sql' | head -n 1)
+if [ -n "$INIT_DETECT" ]; then
+  DET_DB=$(grep -iE 'CREATE[[:space:]]+DATABASE|USE[[:space:]]+' "$INIT_DETECT" | head -n 1 | sed -E 's/.*(DATABASE([[:space:]]+IF[[:space:]]+NOT[[:space:]]+EXISTS)?|USE)[[:space:]]+`?([A-Za-z0-9_]+)`?.*/\3/I')
+  [ -n "$DET_DB" ] && DB_NAME="$DET_DB"
+fi
+echo "Detected DB_NAME: $DB_NAME"
 echo "Account: $ACCOUNT_ID | Region: $REGION | AZs: $AZ1, $AZ2 | Bucket: $SRC_BUCKET"
 
 echo "=== [2/9] Tao VPC Chinh (10.0.0.0/16), Subnets, IGW, NAT, Route Tables ==="
@@ -92,7 +98,7 @@ DB_SUBGRP="${PROJECT}-db-subgrp-${SUFFIX}"
 DB_ID="${PROJECT}-mysql-${SUFFIX}"
 aws rds create-db-subnet-group --db-subnet-group-name "$DB_SUBGRP" --db-subnet-group-description "Private DB" --subnet-ids "$SUB_DB1" "$SUB_DB2" >/dev/null
 aws rds create-db-instance --db-instance-identifier "$DB_ID" --db-instance-class db.t3.micro --engine mysql \
-  --master-username "$DB_USER" --master-user-password "$DB_PASS" --db-name "$DB_NAME" --allocated-storage 20 \
+  --master-username "$DB_USER" --master-user-password "$DB_PASS" --allocated-storage 20 \
   --vpc-security-group-ids "$SG_RDS" --db-subnet-group-name "$DB_SUBGRP" --no-publicly-accessible --backup-retention-period 0 >/dev/null
 
 if aws iam get-role --role-name LabRole >/dev/null 2>&1; then
