@@ -212,6 +212,10 @@ aws cloudwatch put-metric-alarm --alarm-name "${PROJECT}-alb-unhealthy-${SUFFIX}
 
 echo "=== [9/9] CAU 2: 2 VPC chi nhanh (Ca Mau & Dong Nam) + VPC Peering ==="
 AMI_ID=$(aws ssm get-parameter --name /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64 --query Parameter.Value --output text)
+KEY_NAME="${PROJECT}-key-${SUFFIX}"
+aws ec2 create-key-pair --key-name "$KEY_NAME" --query KeyMaterial --output text > "$TMP_DIR/bdu-key.pem"
+chmod 400 "$TMP_DIR/bdu-key.pem"
+aws s3 cp "$TMP_DIR/bdu-key.pem" "s3://${SRC_BUCKET}/bdu-key.pem" >/dev/null
 mk_branch() {
   local short="$1" vcidr="$2" scidr="$3"
   local v sub igw rt sg ec2 pcx
@@ -227,7 +231,7 @@ mk_branch() {
   aws ec2 associate-route-table --route-table-id "$rt" --subnet-id "$sub" >/dev/null
   sg=$(mk_sg "$v" "${PROJECT}-sg-${short}-${SUFFIX}" "Branch ${short}")
   aws ec2 authorize-security-group-ingress --group-id "$sg" --protocol tcp --port 22 --cidr 0.0.0.0/0 >/dev/null
-  ec2=$(aws ec2 run-instances --image-id "$AMI_ID" --instance-type t3.micro --subnet-id "$sub" --security-group-ids "$sg" --iam-instance-profile "Name=${EC2_PROFILE}" --tag-specifications "ResourceType=instance,Tags=[{Key=Name,Value=${PROJECT}-ec2-${short}}]" --query Instances[0].InstanceId --output text)
+  ec2=$(aws ec2 run-instances --image-id "$AMI_ID" --instance-type t3.micro --key-name "$KEY_NAME" --subnet-id "$sub" --security-group-ids "$sg" --iam-instance-profile "Name=${EC2_PROFILE}" --tag-specifications "ResourceType=instance,Tags=[{Key=Name,Value=${PROJECT}-ec2-${short}}]" --query Instances[0].InstanceId --output text)
   pcx=$(aws ec2 create-vpc-peering-connection --vpc-id "$v" --peer-vpc-id "$VPC_ID" --query VpcPeeringConnection.VpcPeeringConnectionId --output text)
   aws ec2 accept-vpc-peering-connection --vpc-peering-connection-id "$pcx" >/dev/null
   aws ec2 create-tags --resources "$pcx" --tags Key=Name,Value="${PROJECT}-pcx-${short}-to-main"
@@ -255,7 +259,12 @@ echo "Route 53         : nslookup ${DOMAIN} ${NS1}"
 echo "CloudWatch Logs  : ${LOG_BE} | ${LOG_FE}"
 echo "Frontend Priv IP : ${FE_IP}"
 echo "EC2 Ca Mau       : ${EC2_CM} | Peering: ${PCX_CM}"
+CM_PUB=$(aws ec2 describe-instances --instance-ids "$EC2_CM" --query 'Reservations[0].Instances[0].PublicIpAddress' --output text)
+DN_PUB=$(aws ec2 describe-instances --instance-ids "$EC2_DN" --query 'Reservations[0].Instances[0].PublicIpAddress' --output text)
 echo "EC2 Dong Nam     : ${EC2_DN} | Peering: ${PCX_DN}"
+echo "Key SSH (.pem)   : tai bdu-key.pem tu S3 bucket ${SRC_BUCKET}"
+echo "SSH Ca Mau (PS)  : ssh -i bdu-key.pem ec2-user@${CM_PUB}"
+echo "SSH Dong Nam (PS): ssh -i bdu-key.pem ec2-user@${DN_PUB}"
 echo ""
 echo "Lenh dan vao EC2 Ca Mau & EC2 Dong Nam (EC2 Instance Connect) de chup 2.3 & 2.4:"
 echo "hostname && hostname -I && curl -i http://${FE_IP}/ | head -n 15 && curl -s http://${FE_IP}/api/todos ; echo ''"
